@@ -40,13 +40,13 @@ function polarGrid() {
   for (let i = 0; i < NR - 1; i++) {
     for (let j = 0; j < NT; j++) {
       const a = i * NT + j, b = i * NT + ((j + 1) % NT), c = (i + 1) * NT + j, d = (i + 1) * NT + ((j + 1) % NT);
-      idx.push(a, c, b, b, c, d);
+      idx.push(a, b, c, b, d, c);
     }
   }
   // centre cap
   const ci = pos.length / 3;
   pos.push(0, 0, 0);
-  for (let j = 0; j < NT; j++) idx.push(ci, j, (j + 1) % NT);
+  for (let j = 0; j < NT; j++) idx.push(ci, (j + 1) % NT, j);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
@@ -86,7 +86,8 @@ export class Ocean {
           float th = -40.0;
           if (all(greaterThan(huv, vec2(0.0))) && all(lessThan(huv, vec2(1.0)))) th = texture(tHeight, huv).r;
           float depth = max(0.0, -th);
-          float shoal = mix(0.22, 1.0, smoothstep(0.1, 7.0, depth));
+          float breakZone0 = smoothstep(5.0, 1.2, depth) * smoothstep(0.0, 0.4, depth);
+          float shoal = mix(0.45, 1.0, smoothstep(0.3, 7.0, depth)) * (1.0 + 0.6 * breakZone0);
           vec3 disp = vec3(0.0);
           vec3 nrm = vec3(0.0, 1.0, 0.0);
           float jxx = 1.0, jzz = 1.0, jxz = 0.0;
@@ -105,7 +106,9 @@ export class Ocean {
           float ph0 = uWaveA[0].z * dot(uWaveA[0].xy, xz) - uWaveA[0].w * uTime + uWaveB[0].z;
           float breakZone = smoothstep(4.5, 1.5, depth) * smoothstep(0.05, 0.5, depth);
           vSurf = breakZone * smoothstep(0.55, 1.0, sin(ph0 + 0.6));
-          disp.y += breakZone * 0.18 * pow(max(0.0, sin(ph0 + 0.3)), 4.0);
+          disp.y += breakZone * 0.32 * pow(max(0.0, sin(ph0 + 0.3)), 4.0);
+          // crest pitches forward (towards land) as it breaks
+          disp.xz += uWaveA[0].xy * breakZone * 0.35 * pow(max(0.0, sin(ph0 + 0.9)), 3.0);
           vec3 wp = vec3(xz.x + disp.x, disp.y, xz.y + disp.z);
           vWorld = wp; vN = normalize(nrm); vJ = jxx * jzz - jxz * jxz; vDepth = depth; vHeight = disp.y; vDist = dist;
           vec4 mv = viewMatrix * vec4(wp, 1.0);
@@ -115,6 +118,7 @@ export class Ocean {
       fragmentShader: /* glsl */`
         uniform float uTime; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform samplerCube uSkyCube;
         uniform sampler2D uRefract; uniform vec2 uResolution; uniform sampler2D tNormal; uniform sampler2D tNoise;
+        uniform vec4 uWaveA[NWAVES]; uniform vec4 uWaveB[NWAVES];
         varying vec3 vWorld; varying vec3 vN; varying float vJ; varying float vDepth;
         varying float vSurf; varying float vViewZ; varying float vHeight; varying float vDist;
         ${GLSL_SHADOW}
@@ -173,19 +177,22 @@ export class Ocean {
 
           vec3 col = mix(body, refl, fres) + specular;
 
-          // foam
-          float shore = 1.0 - smoothstep(0.0, 1.1, thick);
-          float crest = smoothstep(0.82, 0.42, vJ) * (1.0 - smoothstep(120.0, 400.0, dist));
-          vec2 fuv = vWorld.xz / 7.0 + vec2(uTime * 0.02, -uTime * 0.035);
+          // foam: thin swash edge, breaking-crest surf that decays behind each crest, wind-driven crest caps
+          float wdepth = max(vDepth + vHeight, 0.0);
+          float swash = 1.0 - smoothstep(0.02, 0.3, min(wdepth, thick));
+          float ph0 = uWaveA[0].z * dot(uWaveA[0].xy, vWorld.xz) - uWaveA[0].w * uTime + uWaveB[0].z + 0.6;
+          float cyc = fract(ph0 / 6.2831853 - 0.25 + 0.02);           // 0 right at the crest
+          float breakZone = smoothstep(4.0, 1.4, vDepth) * smoothstep(0.1, 0.6, vDepth);
+          float surf = breakZone * smoothstep(0.0, 0.03, cyc) * (1.0 - smoothstep(0.04, 0.5, cyc)) * (1.0 - smoothstep(150.0, 350.0, dist));
+          float crest = smoothstep(0.78, 0.4, vJ) * (1.0 - smoothstep(120.0, 400.0, dist));
+          vec2 fuv = vWorld.xz / 6.0 + vec2(uTime * 0.015, -uTime * 0.03);
           vec4 nz = texture2D(tNoise, fuv);
-          vec4 nz2 = texture2D(tNoise, vWorld.xz / 2.3 - vec2(0.0, uTime * 0.05));
-          float pattern = nz.g * 0.6 + nz2.a * 0.4;
-          float cellular = smoothstep(0.15, 0.55, nz2.b);
-          float foamAmt = clamp(crest * 0.7 + shore * 1.0 + vSurf * (1.0 - smoothstep(150.0, 350.0, dist)) * 1.2, 0.0, 1.4);
-          float foam = smoothstep(1.0 - foamAmt * 0.9, 1.15 - foamAmt * 0.9, pattern + cellular * 0.25);
-          foam *= 1.0 - smoothstep(0.0, 0.08, -thick + 0.02) * 0.0;
-          vec3 foamCol = vec3(0.92) * (sunIrr * max(dot(vN, L), 0.2) / PI + skyAmb);
-          col = mix(col, foamCol, clamp(foam, 0.0, 1.0) * 0.95);
+          vec4 nz2 = texture2D(tNoise, vWorld.xz / 1.7 - vec2(0.0, uTime * 0.04));
+          float lace = nz.g * 0.45 + nz2.a * 0.25 + (1.0 - nz2.b) * 0.45;
+          float foamAmt = clamp(max(max(crest * 0.55, swash * 0.95), surf), 0.0, 1.0);
+          float foam = smoothstep(1.05 - foamAmt, 1.25 - foamAmt, lace) * foamAmt;
+          vec3 foamCol = vec3(0.85, 0.87, 0.86) * (sunIrr * max(dot(vN, L), 0.25) / PI + skyAmb * 0.8);
+          col = mix(col, foamCol, clamp(foam, 0.0, 0.95));
 
           // soften the waterline where the sea meets sand
           float edge = smoothstep(0.0, 0.12, thick);

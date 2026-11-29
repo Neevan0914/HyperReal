@@ -25,10 +25,20 @@ export class Player {
     this.locked = false;
     this.lookKick = 0;
 
-    dom.addEventListener('click', () => { if (!this.locked) dom.requestPointerLock?.(); });
+    // pointer lock when available; drag-to-look fallback (e.g. sandboxed iframes)
+    this.dragging = false;
+    dom.addEventListener('click', () => {
+      if (this.locked) return;
+      try {
+        const p = dom.requestPointerLock?.();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { /* pointer lock unavailable */ }
+    });
+    dom.addEventListener('mousedown', () => { this.dragging = true; });
+    window.addEventListener('mouseup', () => { this.dragging = false; });
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === dom; });
     document.addEventListener('mousemove', (e) => {
-      if (!this.locked) return;
+      if (!this.locked && !this.dragging) return;
       const s = 0.0021;
       this.tYaw -= e.movementX * s;
       this.tPitch = clamp(this.tPitch - e.movementY * s, -1.45, 1.45);

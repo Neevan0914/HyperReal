@@ -60,7 +60,7 @@ export class SkySystem {
     sc.top = this.shadowExtent; sc.bottom = -this.shadowExtent;
     sc.near = 1; sc.far = 600;
     this.sun.shadow.bias = -0.00025;
-    this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.normalBias = 0.09;
     this.sun.shadow.radius = 2.5;
     scene.add(this.sun);
     scene.add(this.sun.target);

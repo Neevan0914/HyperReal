@@ -177,7 +177,7 @@ export class Pipeline {
           vec2 dv = (vUv - uSunScreen.xy) * vec2(uAspect, 1.0);
           float glow = sky * exp(-dot(dv, dv) * 9.0) * step(0.0, uSunScreen.z);
           float litF = tot > 0.0 ? lit / tot : 1.0;
-          gl_FragColor = vec4(litF, tot > 0.0 ? amb / tot : 1.0, mist * 0.012, glow);
+          gl_FragColor = vec4(litF, tot > 0.0 ? amb / tot : 1.0, mist * 0.006, glow);
         }`,
       depthTest: false, depthWrite: false,
     });

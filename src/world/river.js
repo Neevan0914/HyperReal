@@ -341,7 +341,7 @@ export class RiverSystem {
                         + vec3(uWindDir.x, 0.0, uWindDir.y) * age * 0.2;
             p.y += 0.2 + age * (0.25 + aSeed.w * 0.35) * big + (1.0 - exp(-age * 1.5)) * 0.8 * big;
             size = mix(0.8, 3.2, t) * (0.6 + aSeed.w * 0.8) * big;
-            alpha = smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.4, 1.0, t)) * 0.085;
+            alpha = smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.4, 1.0, t)) * 0.06;
             g = 0.6;
           } else if (type < 1.5) {        // spray droplets
             float life = aParams.y;
