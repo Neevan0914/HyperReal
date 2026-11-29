@@ -42,7 +42,7 @@ const noiseTex = fxNoiseTexture(256);
 const waterN = waterNormalTexture(512);
 const sprite = softSpriteTexture(128);
 
-const veg = new Vegetation(world, scene);
+const veg = new Vegetation(world, scene, renderer);
 const canopyU = { value: veg.canopyTexture };
 const terrain = world.createChunks(createTerrainMaterial(groundTex, canopyU, noiseTex));
 scene.add(terrain);

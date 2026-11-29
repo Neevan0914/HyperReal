@@ -101,15 +101,15 @@ export function buildSpruce(seed, lod) {
     pts.push(v3(Math.sin(t * 5 + seed) * 0.12 * t, y, Math.cos(t * 4 + seed) * 0.12 * t));
     radii.push((0.46 * Math.pow(1 - t, 1.1) + 0.03) * (1 + 0.7 * Math.exp(-Math.max(0, y) * 2.2)));
   }
-  bark.tube(pts, radii, lod ? 5 : 9, 0.5, (p) => [Math.pow(Math.max(0, p.y) / Ht, 2), 0], (p) => lerp(0.35, 1, Math.min(1, p.y / Ht + 0.2)), 2);
+  bark.tube(pts, radii, lod ? 5 : 9, 0.5, (p) => [Math.pow(Math.max(0, p.y) / Ht, 2), 0], (p) => (p.y < Ht * 0.12 ? 0.7 : lerp(0.22, 0.4, p.y / Ht)), 2);
 
   const yStart = Ht * 0.14;
-  const spacing = lod ? 1.9 : 0.72;
-  const cardScale = lod ? 1.3 : 1;
+  const spacing = lod ? 1.2 : 0.72;
+  const cardScale = lod ? 1.25 : 1;
   for (let y = yStart; y < Ht - 0.6; y += spacing * (0.85 + rnd() * 0.3)) {
     const rel = (y - yStart) / (Ht - yStart);
     const R = 4.4 * Math.pow(1 - rel, 0.85) + 0.45;
-    const nb = lod ? 4 : 5 + Math.floor(rnd() * 3);
+    const nb = lod ? 5 : 5 + Math.floor(rnd() * 3);
     const a0 = rnd() * Math.PI * 2;
     const trunkC = v3(Math.sin((y / Ht) * 5 + seed) * 0.12 * (y / Ht), y, Math.cos((y / Ht) * 4 + seed) * 0.12 * (y / Ht));
     for (let b = 0; b < nb; b++) {
@@ -189,7 +189,7 @@ export function buildBroadleaf(seed, lod) {
   for (const c of clusters) crownR = Math.max(crownR, Math.hypot(c.x - center.x, c.z - center.z));
   const size = lod ? 4.2 : 3.0;
   clusters.forEach((c, i) => {
-    if (lod && i % 3) return;
+    if (lod && i % 2) return;
     const out = c.clone().sub(center);
     const dist = out.length();
     const nrm = out.clone().normalize().multiplyScalar(0.8).add(v3(0, 0.5, 0)).normalize();
@@ -325,7 +325,7 @@ function injectWind(shader, stiff) {
       transformed += windOffset(transformed, wInstPos, wInstRot, ${stiff.toFixed(3)});`);
 }
 
-function vegetationMaterial({ map, normalMap = null, stiff, foliage, rough = 0.8, translucency = 0.7, aoStrength = 1.0, fadeGrass = false }) {
+function vegetationMaterial({ map, normalMap = null, stiff, foliage, rough = 0.8, translucency = 0.7, aoStrength = 1.0, fadeGrass = false, mipAlpha = 0.2, specScale = foliage ? 0.4 : 1.0 }) {
   const m = new THREE.MeshStandardMaterial({
     map, normalMap, roughness: rough, metalness: 0,
     side: foliage ? THREE.DoubleSide : THREE.FrontSide,
@@ -334,7 +334,7 @@ function vegetationMaterial({ map, normalMap = null, stiff, foliage, rough = 0.8
   });
   if (normalMap) m.normalScale.set(1.3, 1.3);
   if (foliage) m.shadowSide = THREE.DoubleSide;
-  const key = `veg-${stiff}-${foliage}-${translucency}-${aoStrength}-${fadeGrass}`;
+  const key = `veg-${stiff}-${foliage}-${translucency}-${aoStrength}-${fadeGrass}-${mipAlpha}-${specScale}`;
   m.onBeforeCompile = (shader) => {
     injectWind(shader, stiff);
     shader.defines = shader.defines || {};
@@ -357,7 +357,7 @@ function vegetationMaterial({ map, normalMap = null, stiff, foliage, rough = 0.8
           vec2 tsz = vec2(textureSize(map, 0));
           vec2 dx = dFdx(vMapUv * tsz), dy = dFdy(vMapUv * tsz);
           float lod = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
-          diffuseColor.a *= 1.0 + lod * 0.12;
+          diffuseColor.a *= 1.0 + lod * ${mipAlpha.toFixed(3)};
         }
         #endif
         float farShadowTerm = mix(0.3, 1.0, vAO);`)
@@ -365,7 +365,9 @@ function vegetationMaterial({ map, normalMap = null, stiff, foliage, rough = 0.8
         {
           float aoV = mix(1.0, vAO, ${aoStrength.toFixed(2)});
           reflectedLight.indirectDiffuse *= aoV;
-          reflectedLight.indirectSpecular *= aoV * aoV;
+          // card / billboard normals are fake: keep their grazing-angle sheen in check
+          reflectedLight.indirectSpecular *= aoV * aoV * ${specScale.toFixed(2)};
+          reflectedLight.directSpecular *= ${specScale.toFixed(2)};
           ${foliage ? `
           #if NUM_DIR_LIGHTS > 0
             vec3 Ls = directionalLights[0].direction;
@@ -391,9 +393,10 @@ function vegetationMaterial({ map, normalMap = null, stiff, foliage, rough = 0.8
 
 // ------------------------------------------------------------------ system
 export class Vegetation {
-  constructor(world, scene) {
+  constructor(world, scene, renderer) {
     this.world = world;
     this.scene = scene;
+    this.renderer = renderer;
     this.noise = new Simplex2(911);
     this.trunks = [];
     this.tiles = [];
@@ -420,26 +423,85 @@ export class Vegetation {
     const mk = (o) => vegetationMaterial(o);
     this.mats = {
       spruceBark: mk({ map: barkSpruce.albedo, normalMap: barkSpruce.normal, stiff: 0.3, foliage: false, rough: 0.92 }),
-      spruceLeaf: mk({ map: needle, stiff: 0.3, foliage: true, rough: 0.7, translucency: 0.45 }),
+      spruceLeaf: mk({ map: needle, stiff: 0.3, foliage: true, rough: 0.7, translucency: 0.45, mipAlpha: 0.32 }),
       alderBark: mk({ map: barkAlder.albedo, normalMap: barkAlder.normal, stiff: 0.4, foliage: false, rough: 0.85 }),
       alderLeaf: mk({ map: leafTex, stiff: 0.4, foliage: true, rough: 0.6, translucency: 0.9 }),
       pineBark: mk({ map: barkPine.albedo, normalMap: barkPine.normal, stiff: 0.25, foliage: false, rough: 0.9 }),
       pineLeaf: mk({ map: pineTex, stiff: 0.25, foliage: true, rough: 0.7, translucency: 0.5 }),
       fern: mk({ map: fernTex, stiff: 0.22, foliage: true, rough: 0.65, translucency: 0.9, aoStrength: 0.8 }),
       bush: mk({ map: bushTex, stiff: 0.15, foliage: true, rough: 0.55, translucency: 0.8 }),
-      grass: mk({ map: grassTex, stiff: 0.22, foliage: true, rough: 0.85, translucency: 0.35, aoStrength: 0.9, fadeGrass: true }),
+      grass: mk({ map: grassTex, stiff: 0.22, foliage: true, rough: 0.85, translucency: 0.35, aoStrength: 0.9, fadeGrass: true, mipAlpha: 0.12 }),
     };
 
+    const sp = (name, geo, bark, leaf, barkMap, leafMap, stiff) => ({ name, lods: [geo], bark, leaf, barkMap, leafMap, stiff });
     this.species = [
-      { name: 'spruce', lods: [buildSpruce(21, 0), buildSpruce(21, 1)], bark: this.mats.spruceBark, leaf: this.mats.spruceLeaf },
-      { name: 'alder', lods: [buildBroadleaf(33, 0), buildBroadleaf(33, 1)], bark: this.mats.alderBark, leaf: this.mats.alderLeaf },
-      { name: 'pine', lods: [buildShorePine(45, 0), buildShorePine(45, 1)], bark: this.mats.pineBark, leaf: this.mats.pineLeaf },
-      { name: 'spruce2', lods: [buildSpruce(57, 0), buildSpruce(57, 1)], bark: this.mats.spruceBark, leaf: this.mats.spruceLeaf },
-      { name: 'alder2', lods: [buildBroadleaf(71, 0), buildBroadleaf(71, 1)], bark: this.mats.alderBark, leaf: this.mats.alderLeaf },
+      sp('spruce', buildSpruce(21, 0), this.mats.spruceBark, this.mats.spruceLeaf, barkSpruce.albedo, needle, 0.3),
+      sp('alder', buildBroadleaf(33, 0), this.mats.alderBark, this.mats.alderLeaf, barkAlder.albedo, leafTex, 0.4),
+      sp('pine', buildShorePine(45, 0), this.mats.pineBark, this.mats.pineLeaf, barkPine.albedo, pineTex, 0.25),
+      sp('spruce2', buildSpruce(57, 0), this.mats.spruceBark, this.mats.spruceLeaf, barkSpruce.albedo, needle, 0.3),
+      sp('alder2', buildBroadleaf(71, 0), this.mats.alderBark, this.mats.alderLeaf, barkAlder.albedo, leafTex, 0.4),
     ];
+    for (const spec of this.species) spec.impostor = this.bakeImpostor(spec);
     this.fernGeo = buildFern(81);
     this.bushGeo = buildBush(83);
     this.grassGeo = buildGrassClump(85);
+  }
+
+  // Render the full-detail tree (with its crown AO) into a texture and build a
+  // three-way crossed billboard that replaces it in the distance.
+  bakeImpostor(spec) {
+    const r = this.renderer;
+    const g0 = spec.lods[0];
+    const box = new THREE.Box3().setFromBufferAttribute(g0.leaf.attributes.position);
+    box.union(new THREE.Box3().setFromBufferAttribute(g0.bark.attributes.position));
+    const half = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 1.02;
+    const y0 = Math.max(box.min.y, -0.6), y1 = box.max.y * 1.01;
+    const rt = new THREE.WebGLRenderTarget(256, 512, {
+      type: THREE.UnsignedByteType, generateMipmaps: true, colorSpace: THREE.SRGBColorSpace,
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true,
+    });
+    const bakeMat = (map, alphaTest) => new THREE.ShaderMaterial({
+      uniforms: { map: { value: map } },
+      side: THREE.DoubleSide,
+      vertexShader: `attribute float aAO; varying vec2 vUv; varying float vAO;
+        void main() { vUv = uv; vAO = aAO; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying float vAO;
+        void main() { vec4 c = texture2D(map, vUv); if (c.a < ${alphaTest.toFixed(2)}) discard;
+          gl_FragColor = vec4(c.rgb * mix(0.35, 1.0, vAO), 1.0); }`,
+    });
+    const bakeScene = new THREE.Scene();
+    bakeScene.add(new THREE.Mesh(g0.bark, bakeMat(spec.barkMap, -1)));
+    bakeScene.add(new THREE.Mesh(g0.leaf, bakeMat(spec.leafMap, 0.45)));
+    const cam = new THREE.OrthographicCamera(-half, half, y1, y0, 0.1, 400);
+    cam.position.set(0, 0, 200);
+    cam.lookAt(0, 0, 0);
+    const prevRT = r.getRenderTarget();
+    const prevClear = r.getClearColor(new THREE.Color());
+    const prevAlpha = r.getClearAlpha();
+    r.setRenderTarget(rt);
+    r.setClearColor(new THREE.Color(0.03, 0.045, 0.02), 0);
+    r.clear();
+    r.render(bakeScene, cam);
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+    bakeScene.traverse((o) => o.material && o.material.dispose());
+
+    const gb = new GeoBuilder();
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI;
+      const dir = v3(Math.cos(a), 0, Math.sin(a));
+      const nL = dir.clone().multiplyScalar(-0.75).add(v3(0, 0.55, 0)).normalize();
+      const nR = dir.clone().multiplyScalar(0.75).add(v3(0, 0.55, 0)).normalize();
+      const ids = [];
+      for (const [t, yy] of [[0, y0], [1, y1]]) {
+        const w0 = Math.pow(t, 1.5);
+        ids.push(gb.vert(dir.clone().multiplyScalar(-half).setY(yy), nL, 0, t, w0, 0.3, lerp(0.5, 1, t)));
+        ids.push(gb.vert(dir.clone().multiplyScalar(half).setY(yy), nR, 1, t, w0, 0.3, lerp(0.5, 1, t)));
+      }
+      gb.quad(ids[0], ids[1], ids[3], ids[2]);
+    }
+    const mat = vegetationMaterial({ map: rt.texture, stiff: spec.stiff * 0.6, foliage: true, rough: 1.0, translucency: 0.35, mipAlpha: 0.4, specScale: 0.06 });
+    return { geo: gb.build(), mat, rt };
   }
 
   suitability(x, z) {
@@ -516,25 +578,21 @@ export class Vegetation {
         if (!list.length) return;
         const spec = this.species[sp];
         for (let l = 0; l < 2; l++) {
-          const g = spec.lods[l];
-          const bark = new THREE.InstancedMesh(g.bark, spec.bark.material, list.length);
-          const leaf = new THREE.InstancedMesh(g.leaf, spec.leaf.material, list.length);
-          bark.customDepthMaterial = spec.bark.depth;
-          leaf.customDepthMaterial = spec.leaf.depth;
+          const meshes = l === 0
+            ? [new THREE.InstancedMesh(spec.lods[0].bark, spec.bark.material, list.length), new THREE.InstancedMesh(spec.lods[0].leaf, spec.leaf.material, list.length)]
+            : [new THREE.InstancedMesh(spec.impostor.geo, spec.impostor.mat.material, list.length)];
+          if (l === 0) { meshes[0].customDepthMaterial = spec.bark.depth; meshes[1].customDepthMaterial = spec.leaf.depth; }
           list.forEach((t, i) => {
             dummy.position.set(t.x, t.y, t.z);
             dummy.rotation.set(0, t.rot, 0);
             dummy.scale.set(t.scale * (0.9 + t.tint * 0.2), t.scale, t.scale * (1.1 - t.tint * 0.2));
             dummy.updateMatrix();
-            bark.setMatrixAt(i, dummy.matrix);
-            leaf.setMatrixAt(i, dummy.matrix);
-            const hueShift = (t.tint - 0.5) * 0.06;
-            color.setHSL(0.0 + hueShift, 0.0, 1.0);
             color.setRGB(0.85 + t.tint * 0.3, 0.9 + t.tint * 0.15, 0.8 + (1 - t.tint) * 0.25);
-            leaf.setColorAt(i, color);
+            for (const m of meshes) m.setMatrixAt(i, dummy.matrix);
+            meshes[meshes.length - 1].setColorAt(i, color);
           });
-          for (const m of [bark, leaf]) {
-            m.castShadow = true;
+          for (const m of meshes) {
+            m.castShadow = l === 0;
             m.receiveShadow = true;
             m.instanceMatrix.needsUpdate = true;
             m.computeBoundingSphere();
@@ -658,7 +716,7 @@ export class Vegetation {
     const cx = camera.position.x, cz = camera.position.z;
     for (const t of this.tiles) {
       const d = Math.hypot(t.cx - cx, t.cz - cz) - 40;
-      const lod = d < 75 ? 0 : 1;
+      const lod = d < 60 ? 0 : 1;
       if (lod !== t.current) {
         for (const m of t.lod[0]) m.visible = lod === 0;
         for (const m of t.lod[1]) m.visible = lod === 1;
