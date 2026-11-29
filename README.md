@@ -1,7 +1,7 @@
 # HyperReal — Coastal Forest
 
 A first-person, HUD-free real-time 3D environment built with Three.js. A temperate
-coastal valley: dense spruce / alder / shore-pine forest, a four-tier waterfall
+coastal valley: dense spruce / alder / shore-pine forest, a six-tier waterfall
 cascading down a terraced escarpment, a river running to a sandy cove, and an
 open ocean with breaking surf. Everything (terrain, textures, trees, sound) is
 generated procedurally at load time; no external assets are downloaded.
@@ -16,7 +16,9 @@ npm install
 npm run dev
 ```
 
-Open the printed URL, then **click** the view to capture the mouse and start audio.
+Open the printed URL, then **click** the view to capture the mouse and start audio
+(browsers only allow audio after a user gesture). Where pointer lock is unavailable,
+click-and-drag to look.
 
 Production build (static files in `dist/`, served from any path):
 
@@ -28,7 +30,7 @@ npm run build
 
 | Input | Action |
 | --- | --- |
-| Mouse | Look (pointer lock) |
+| Mouse | Look (pointer lock, or click-drag) |
 | W A S D / arrows | Move |
 | Shift | Sprint |
 | C / Ctrl | Crouch |
@@ -52,6 +54,10 @@ URL options: `?q=low` (0.7× resolution), `?q=high` (native DPR up to 2×),
   colour is taken from the live sky (aerial perspective matches the horizon).
 - GPU eye adaptation (log-average luminance, asymmetric adaptation speeds),
   bloom, ACES filmic tone mapping, subtle grading, vignette and dithering.
+- Dynamic resolution: render scale drops automatically if the frame time
+  exceeds ~25 ms and recovers when there is headroom.
+- Global shader guard against specular fireflies/NaNs, and a smooth 3×3
+  hardware PCF kernel in place of three's noise-rotated taps (which need TAA).
 
 **Lighting**
 - Dynamic sun on a full day cycle (sunrise over the east headland, sunset over
@@ -68,12 +74,15 @@ URL options: `?q=low` (0.7× resolution), `?q=high` (native DPR up to 2×),
 - 640 m × 640 m heightfield: coastline, dunes, headlands, mountain ridges and a
   terraced escarpment. The river path is carved in with a monotonic water level;
   escarpment risers are detected automatically and become waterfall lips.
+- Terrain is split into 64 m chunks with three index LODs and skirts.
 - Terrain material: height-blended grass / forest litter / sand / triplanar rock,
   moss on rock tops, wet banks, a swash line on the beach synced to the swell.
 - PBR textures (albedo + height, normal + roughness) synthesised from tileable
   noise; foliage alpha cards drawn procedurally.
-- ~5 000 instanced trees across 3 species with two LODs per 80 m tile; streamed
-  grass, ferns and shrubs around the player. All vegetation sways in a shared
+- ~4 000 instanced trees across 3 species, tiled per 80 m; full geometry up
+  close and baked impostors (each species rendered with its crown AO into a
+  texture at load, drawn as crossed billboards) in the distance. Grass, ferns
+  and shrubs stream in around the player. All vegetation sways in a shared
   wind field with travelling gusts and leaf flutter (shadows animate too).
 
 **Water**
